@@ -60,3 +60,45 @@ def test_appointment_status_state_machine(client):
     assert client.patch(f"/api/appointments/{aid}", headers=headers, json={"status": "checked_in"}).status_code == 200
     assert client.patch(f"/api/appointments/{aid}", headers=headers, json={"status": "in_progress"}).status_code == 200
     assert client.patch(f"/api/appointments/{aid}", headers=headers, json={"status": "completed"}).status_code == 200
+
+
+def test_reactivating_cancelled_appointment_checks_conflicts(client):
+    headers = auth_headers(client, "admin@medico.local")
+    slot = "2027-03-15T09:00:00+00:00"
+    original = client.post(
+        "/api/appointments",
+        headers=headers,
+        json={
+            "patient_id": "pat_1",
+            "provider_id": "usr_doc_2",
+            "department": "Neurology",
+            "reason": "Initial consult",
+            "scheduled_start": slot,
+            "duration_minutes": 30,
+        },
+    )
+    assert original.status_code == 201
+    original_id = original.json()["id"]
+
+    assert client.patch(f"/api/appointments/{original_id}", headers=headers, json={"status": "cancelled"}).status_code == 200
+
+    replacement = client.post(
+        "/api/appointments",
+        headers=headers,
+        json={
+            "patient_id": "pat_2",
+            "provider_id": "usr_doc_2",
+            "department": "Neurology",
+            "reason": "Rebooked slot",
+            "scheduled_start": slot,
+            "duration_minutes": 30,
+        },
+    )
+    assert replacement.status_code == 201
+
+    reactivate = client.patch(f"/api/appointments/{original_id}", headers=headers, json={"status": "scheduled"})
+    assert reactivate.status_code == 409
+
+    # Nulling required fields must return 422 instead of a 500 error.
+    null_status = client.patch(f"/api/appointments/{original_id}", headers=headers, json={"status": None})
+    assert null_status.status_code == 422
