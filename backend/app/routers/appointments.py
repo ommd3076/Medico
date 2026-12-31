@@ -158,14 +158,27 @@ def update_appointment(
         if not existing:
             raise NotFoundError(f"Appointment '{appointment_id}' not found.")
 
+        if "status" in updates and updates["status"] is None:
+            raise ValidationDomainError("Appointment status cannot be null.")
+        if "scheduled_start" in updates and updates["scheduled_start"] is None:
+            raise ValidationDomainError("scheduled_start cannot be null.")
+        if "duration_minutes" in updates and updates["duration_minutes"] is None:
+            raise ValidationDomainError("duration_minutes cannot be null.")
+
         if "status" in updates and not can_transition_status(existing["status"], updates["status"]):
             raise ConflictError(
                 f"Cannot transition appointment from '{existing['status']}' to '{updates['status']}'."
             )
 
+        if "scheduled_start" in updates:
+            updates["scheduled_start"] = updates["scheduled_start"].strip()
+
+        new_status = updates.get("status", existing["status"])
         new_start = updates.get("scheduled_start", existing["scheduled_start"])
         new_dur = int(updates.get("duration_minutes", existing["duration_minutes"]))
-        if "scheduled_start" in updates or "duration_minutes" in updates:
+        reactivating = existing["status"] == "cancelled" and new_status != "cancelled"
+        slot_changed = "scheduled_start" in updates or "duration_minutes" in updates
+        if new_status != "cancelled" and (reactivating or slot_changed):
             try:
                 _check_provider_conflict(
                     conn, existing["provider_id"], new_start, new_dur, exclude_id=appointment_id
